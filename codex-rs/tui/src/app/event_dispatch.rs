@@ -1698,6 +1698,14 @@ impl App {
                     tui.frame_requester().schedule_frame();
                 }
             }
+            #[cfg(not(target_os = "linux"))]
+            AppEvent::TranscriptionComplete { id, text } => {
+                self.chat_widget.replace_transcription(&id, &text);
+            }
+            #[cfg(not(target_os = "linux"))]
+            AppEvent::TranscriptionFailed { id } => {
+                self.chat_widget.remove_transcription_placeholder(&id);
+            }
             AppEvent::StatusLineSetup { items } => {
                 let ids = items.iter().map(ToString::to_string).collect::<Vec<_>>();
                 let edit = crate::legacy_core::config::edit::status_line_items_edit(&ids);
