@@ -222,6 +222,8 @@ mod draft_state;
 mod footer_state;
 mod history_search;
 mod popup_state;
+#[cfg(not(target_os = "linux"))]
+mod voice_input;
 
 use self::attachment_state::AttachmentState;
 use self::draft_state::ComposerMentionBinding;
@@ -230,6 +232,8 @@ use self::footer_state::FooterState;
 use self::history_search::HistorySearchSession;
 use self::popup_state::ActivePopup;
 use self::popup_state::PopupState;
+#[cfg(not(target_os = "linux"))]
+use self::voice_input::VoiceState;
 use crate::app_event::AppEvent;
 use crate::app_event::ConnectorsSnapshot;
 use crate::app_event_sender::AppEventSender;
@@ -354,6 +358,8 @@ pub(crate) struct ChatComposer {
     frame_requester: Option<FrameRequester>,
     attachments: AttachmentState,
     placeholder_text: String,
+    #[cfg(not(target_os = "linux"))]
+    voice_state: VoiceState,
     is_task_running: bool,
     queue_submissions: bool,
     /// Slash-command draft staged for local recall after application-level dispatch.
@@ -524,6 +530,8 @@ impl ChatComposer {
             frame_requester: None,
             attachments: AttachmentState::default(),
             placeholder_text,
+            #[cfg(not(target_os = "linux"))]
+            voice_state: VoiceState::new(enhanced_keys_supported),
             is_task_running: false,
             queue_submissions: false,
             pending_slash_command_history: None,
@@ -1619,10 +1627,27 @@ impl ChatComposer {
 
     /// Handle a key event coming from the main UI.
     pub fn handle_key_event(&mut self, key_event: KeyEvent) -> (InputResult, bool) {
+        #[cfg(not(target_os = "linux"))]
+        if matches!(key_event.kind, KeyEventKind::Release) {
+            self.voice_state.key_release_supported = true;
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if let Some(result) = self.handle_key_event_while_recording(key_event) {
+            return result;
+        }
+
         if !self.draft.input_enabled {
             return (InputResult::None, false);
         }
 
+        #[cfg(not(target_os = "linux"))]
+        if matches!(key_event.kind, KeyEventKind::Release)
+            && !matches!(key_event.code, KeyCode::Char(' '))
+        {
+            return (InputResult::None, false);
+        }
+        #[cfg(target_os = "linux")]
         if matches!(key_event.kind, KeyEventKind::Release) {
             return (InputResult::None, false);
         }
@@ -1633,6 +1658,23 @@ impl ChatComposer {
 
         if Self::is_history_search_key(&key_event, &self.history_search_previous_keys) {
             return self.begin_history_search();
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if self.voice_state.space_hold_started_at.is_some()
+            && !matches!(key_event.code, KeyCode::Char(' '))
+        {
+            self.voice_state.space_hold_started_at = None;
+            if let Some(id) = self.voice_state.space_hold_element_id.take() {
+                let _ = self.draft.textarea.replace_element_by_id(&id, " ");
+            }
+            self.voice_state.space_hold_trigger = None;
+            self.voice_state.space_hold_repeat_seen = false;
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if let Some(result) = self.handle_voice_space_key_event(&key_event) {
+            return result;
         }
 
         let result = match &mut self.popups.active {
@@ -4247,6 +4289,14 @@ impl ChatComposer {
     }
 
     pub fn remove_recording_meter_placeholder(&mut self, id: &str) {
+        let _ = self.draft.textarea.replace_element_by_id(id, "");
+    }
+
+    pub fn replace_transcription(&mut self, id: &str, text: &str) {
+        let _ = self.draft.textarea.replace_element_by_id(id, text);
+    }
+
+    pub fn remove_transcription_placeholder(&mut self, id: &str) {
         let _ = self.draft.textarea.replace_element_by_id(id, "");
     }
 }
