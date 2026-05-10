@@ -738,6 +738,8 @@ impl BottomPane {
 
     fn pre_draw_tick_at(&mut self, now: Instant) {
         self.composer.sync_popups();
+        #[cfg(not(target_os = "linux"))]
+        self.composer.process_space_hold_trigger();
         self.maybe_show_delayed_approval_requests_at(now);
         self.schedule_active_view_frame();
     }
@@ -1763,6 +1765,18 @@ impl BottomPane {
 
     pub(crate) fn remove_recording_meter_placeholder(&mut self, id: &str) {
         self.composer.remove_recording_meter_placeholder(id);
+        self.composer.sync_popups();
+        self.request_redraw();
+    }
+
+    pub(crate) fn replace_transcription(&mut self, id: &str, text: &str) {
+        self.composer.replace_transcription(id, text);
+        self.composer.sync_popups();
+        self.request_redraw();
+    }
+
+    pub(crate) fn remove_transcription_placeholder(&mut self, id: &str) {
+        self.composer.remove_transcription_placeholder(id);
         self.composer.sync_popups();
         self.request_redraw();
     }
