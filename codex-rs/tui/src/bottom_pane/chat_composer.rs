@@ -214,8 +214,12 @@ use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_protocol::user_input::TextElement;
 
 mod history_search;
+#[cfg(not(target_os = "linux"))]
+mod voice_input;
 
 use self::history_search::HistorySearchSession;
+#[cfg(not(target_os = "linux"))]
+use self::voice_input::VoiceState;
 use crate::app_event::AppEvent;
 use crate::app_event::ConnectorsSnapshot;
 use crate::app_event_sender::AppEventSender;
@@ -356,6 +360,8 @@ pub(crate) struct ChatComposer {
     /// `[Image #M+1]..[Image #N]`, where `M` is the number of remote images.
     attached_images: Vec<AttachedImage>,
     placeholder_text: String,
+    #[cfg(not(target_os = "linux"))]
+    voice_state: VoiceState,
     is_task_running: bool,
     /// When false, the composer is temporarily read-only (e.g. during sandbox setup).
     input_enabled: bool,
@@ -551,6 +557,8 @@ impl ChatComposer {
             frame_requester: None,
             attached_images: Vec::new(),
             placeholder_text,
+            #[cfg(not(target_os = "linux"))]
+            voice_state: VoiceState::new(enhanced_keys_supported),
             is_task_running: false,
             input_enabled: true,
             input_disabled_placeholder: None,
@@ -1673,10 +1681,27 @@ impl ChatComposer {
 
     /// Handle a key event coming from the main UI.
     pub fn handle_key_event(&mut self, key_event: KeyEvent) -> (InputResult, bool) {
+        #[cfg(not(target_os = "linux"))]
+        if matches!(key_event.kind, KeyEventKind::Release) {
+            self.voice_state.key_release_supported = true;
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if let Some(result) = self.handle_key_event_while_recording(key_event) {
+            return result;
+        }
+
         if !self.input_enabled {
             return (InputResult::None, false);
         }
 
+        #[cfg(not(target_os = "linux"))]
+        if matches!(key_event.kind, KeyEventKind::Release)
+            && !matches!(key_event.code, KeyCode::Char(' '))
+        {
+            return (InputResult::None, false);
+        }
+        #[cfg(target_os = "linux")]
         if matches!(key_event.kind, KeyEventKind::Release) {
             return (InputResult::None, false);
         }
@@ -1687,6 +1712,23 @@ impl ChatComposer {
 
         if Self::is_history_search_key(&key_event, &self.history_search_previous_keys) {
             return self.begin_history_search();
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if self.voice_state.space_hold_started_at.is_some()
+            && !matches!(key_event.code, KeyCode::Char(' '))
+        {
+            self.voice_state.space_hold_started_at = None;
+            if let Some(id) = self.voice_state.space_hold_element_id.take() {
+                let _ = self.textarea.replace_element_by_id(&id, " ");
+            }
+            self.voice_state.space_hold_trigger = None;
+            self.voice_state.space_hold_repeat_seen = false;
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if let Some(result) = self.handle_voice_space_key_event(&key_event) {
+            return result;
         }
 
         let result = match &mut self.active_popup {
@@ -4146,6 +4188,14 @@ impl ChatComposer {
     }
 
     pub fn remove_recording_meter_placeholder(&mut self, id: &str) {
+        let _ = self.textarea.replace_element_by_id(id, "");
+    }
+
+    pub fn replace_transcription(&mut self, id: &str, text: &str) {
+        let _ = self.textarea.replace_element_by_id(id, text);
+    }
+
+    pub fn remove_transcription_placeholder(&mut self, id: &str) {
         let _ = self.textarea.replace_element_by_id(id, "");
     }
 }
