@@ -69,7 +69,9 @@ impl ChatComposer {
                 }
 
                 let elem_id = self.next_id();
-                self.draft.textarea.insert_named_element(" ", elem_id.clone());
+                self.draft
+                    .textarea
+                    .insert_named_element(" ", elem_id.clone());
                 self.voice_state.space_hold_started_at = Some(Instant::now());
                 self.voice_state.space_hold_element_id = Some(elem_id);
                 self.voice_state.space_hold_repeat_seen = false;
@@ -194,7 +196,11 @@ impl ChatComposer {
                     .draft
                     .textarea
                     .named_element_range(&id)
-                    .and_then(|range| self.draft.textarea.text()[..range.start].chars().next_back())
+                    .and_then(|range| {
+                        self.draft.textarea.text()[..range.start]
+                            .chars()
+                            .next_back()
+                    })
                     .is_some_and(|ch| ch == ' ')
                 {
                     ""
@@ -244,6 +250,7 @@ impl ChatComposer {
                 };
                 let placeholder_text = "⠋";
                 let _ = self
+                    .draft
                     .textarea
                     .update_named_element_by_id(&id, placeholder_text);
                 let tx = self.app_event_tx.clone();
