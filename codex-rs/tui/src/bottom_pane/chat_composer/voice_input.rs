@@ -18,12 +18,12 @@ use tokio::runtime::Handle;
 #[derive(Default)]
 pub(super) struct VoiceState {
     pub(super) space_hold_started_at: Option<Instant>,
-    pub(super) space_hold_element_id: Option<String>,
+    pub(super) space_hold_element_id: Option<u64>,
     pub(super) space_hold_trigger: Option<Arc<AtomicBool>>,
     pub(super) key_release_supported: bool,
     pub(super) space_hold_repeat_seen: bool,
     pub(super) voice: Option<crate::voice::VoiceCapture>,
-    pub(super) recording_placeholder_id: Option<String>,
+    pub(super) recording_placeholder_id: Option<u64>,
     pub(super) space_recording_started_at: Option<Instant>,
     pub(super) space_recording_last_repeat_at: Option<Instant>,
 }
@@ -68,8 +68,7 @@ impl ChatComposer {
                     return Some((InputResult::None, false));
                 }
 
-                let elem_id = self.next_id();
-                self.draft.textarea.insert_named_element(" ", elem_id.clone());
+                let elem_id = self.draft.textarea.insert_element(" ");
                 self.voice_state.space_hold_started_at = Some(Instant::now());
                 self.voice_state.space_hold_element_id = Some(elem_id);
                 self.voice_state.space_hold_repeat_seen = false;
@@ -93,7 +92,7 @@ impl ChatComposer {
             KeyEventKind::Release => {
                 self.voice_state.space_hold_started_at = None;
                 if let Some(id) = self.voice_state.space_hold_element_id.take() {
-                    let _ = self.draft.textarea.replace_element_by_id(&id, " ");
+                    let _ = self.draft.textarea.replace_element_by_id(id, " ");
                 }
                 self.sync_bash_mode_from_text();
                 self.sync_popups();
@@ -179,7 +178,7 @@ impl ChatComposer {
         if self.voice_state.space_hold_started_at.is_some() {
             if !self.voice_state.key_release_supported && !self.voice_state.space_hold_repeat_seen {
                 if let Some(id) = self.voice_state.space_hold_element_id.take() {
-                    let _ = self.draft.textarea.replace_element_by_id(&id, " ");
+                    let _ = self.draft.textarea.replace_element_by_id(id, " ");
                 }
                 self.sync_bash_mode_from_text();
                 self.sync_popups();
@@ -193,15 +192,19 @@ impl ChatComposer {
                 let replacement = if self
                     .draft
                     .textarea
-                    .named_element_range(&id)
-                    .and_then(|range| self.draft.textarea.text()[..range.start].chars().next_back())
+                    .element_range_by_id(id)
+                    .and_then(|range| {
+                        self.draft.textarea.text()[..range.start]
+                            .chars()
+                            .next_back()
+                    })
                     .is_some_and(|ch| ch == ' ')
                 {
                     ""
                 } else {
                     " "
                 };
-                let _ = self.draft.textarea.replace_element_by_id(&id, replacement);
+                let _ = self.draft.textarea.replace_element_by_id(id, replacement);
                 self.sync_bash_mode_from_text();
                 self.sync_popups();
             }
@@ -233,19 +236,20 @@ impl ChatComposer {
                 const MIN_DURATION_SECONDS: f32 = 1.0;
                 if duration_seconds < MIN_DURATION_SECONDS {
                     if let Some(id) = self.voice_state.recording_placeholder_id.take() {
-                        let _ = self.draft.textarea.replace_element_by_id(&id, "");
+                        let _ = self.draft.textarea.replace_element_by_id(id, "");
                     }
                     return true;
                 }
 
                 let id = match self.voice_state.recording_placeholder_id.take() {
                     Some(id) => id,
-                    None => self.next_id(),
+                    None => self.draft.textarea.insert_element(""),
                 };
                 let placeholder_text = "⠋";
                 let _ = self
+                    .draft
                     .textarea
-                    .update_named_element_by_id(&id, placeholder_text);
+                    .replace_element_by_id(id, placeholder_text);
                 let tx = self.app_event_tx.clone();
                 crate::voice::transcribe_async(id, audio, tx);
                 true
@@ -267,9 +271,8 @@ impl ChatComposer {
                     self.voice_state.space_recording_started_at = Some(Instant::now());
                 }
                 self.voice_state.space_recording_last_repeat_at = None;
-                let id = self.next_id();
-                self.draft.textarea.insert_named_element("", id.clone());
-                self.voice_state.recording_placeholder_id = Some(id.clone());
+                let id = self.draft.textarea.insert_element("⠤⠤⠤⠤");
+                self.voice_state.recording_placeholder_id = Some(id);
                 if let Some(voice) = &self.voice_state.voice {
                     let peak = voice.last_peak_arc();
                     let stop = voice.stopped_flag();
@@ -286,7 +289,7 @@ impl ChatComposer {
         }
     }
 
-    fn spawn_recording_meter(&self, id: String, last_peak: Arc<AtomicU16>, stop: Arc<AtomicBool>) {
+    fn spawn_recording_meter(&self, id: u64, last_peak: Arc<AtomicU16>, stop: Arc<AtomicBool>) {
         let tx = self.app_event_tx.clone();
         let task = move || recording_meter_loop(tx, id, last_peak, stop);
 
@@ -300,7 +303,7 @@ impl ChatComposer {
 
 fn recording_meter_loop(
     tx: AppEventSender,
-    id: String,
+    id: u64,
     last_peak: Arc<AtomicU16>,
     stop: Arc<AtomicBool>,
 ) {
@@ -311,7 +314,7 @@ fn recording_meter_loop(
         }
         let text = meter.next_text(last_peak.load(Ordering::Relaxed));
         tx.send(AppEvent::UpdateRecordingMeter {
-            id: id.clone(),
+            id,
             text,
         });
         thread::sleep(Duration::from_millis(100));

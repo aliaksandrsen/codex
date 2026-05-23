@@ -1667,7 +1667,7 @@ impl ChatComposer {
         {
             self.voice_state.space_hold_started_at = None;
             if let Some(id) = self.voice_state.space_hold_element_id.take() {
-                let _ = self.draft.textarea.replace_element_by_id(&id, " ");
+                let _ = self.draft.textarea.replace_element_by_id(id, " ");
             }
             self.voice_state.space_hold_trigger = None;
             self.voice_state.space_hold_repeat_seen = false;
@@ -4017,25 +4017,23 @@ fn footer_insert_newline_key(
 
 #[cfg(not(target_os = "linux"))]
 impl ChatComposer {
-    pub fn update_recording_meter_in_place(&mut self, id: &str, text: &str) -> bool {
-        self.draft.textarea.update_named_element_by_id(id, text)
+    pub fn update_recording_meter_in_place(&mut self, id: u64, text: &str) -> bool {
+        self.draft.textarea.replace_element_by_id(id, text)
     }
 
-    pub fn insert_recording_meter_placeholder(&mut self, text: &str) -> String {
-        let id = self.next_id();
-        self.draft.textarea.insert_named_element(text, id.clone());
-        id
+    pub fn insert_recording_meter_placeholder(&mut self, text: &str) -> u64 {
+        self.draft.textarea.insert_element(text)
     }
 
-    pub fn remove_recording_meter_placeholder(&mut self, id: &str) {
+    pub fn remove_recording_meter_placeholder(&mut self, id: u64) {
         let _ = self.draft.textarea.replace_element_by_id(id, "");
     }
 
-    pub fn replace_transcription(&mut self, id: &str, text: &str) {
-        let _ = self.draft.textarea.replace_element_by_id(id, text);
+    pub fn replace_transcription(&mut self, id: u64, text: &str) {
+        let _ = self.draft.textarea.replace_element_by_id_with_text(id, text);
     }
 
-    pub fn remove_transcription_placeholder(&mut self, id: &str) {
+    pub fn remove_transcription_placeholder(&mut self, id: u64) {
         let _ = self.draft.textarea.replace_element_by_id(id, "");
     }
 }

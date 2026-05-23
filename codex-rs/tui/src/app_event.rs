@@ -892,21 +892,21 @@ pub(crate) enum AppEvent {
     /// the placeholder `id` and the text to display (e.g., an ASCII meter).
     #[cfg(not(target_os = "linux"))]
     UpdateRecordingMeter {
-        id: String,
+        id: u64,
         text: String,
     },
 
     /// Voice transcription finished for the given placeholder id.
     #[cfg(not(target_os = "linux"))]
     TranscriptionComplete {
-        id: String,
+        id: u64,
         text: String,
     },
 
     /// Voice transcription failed; remove the placeholder identified by `id`.
     #[cfg(not(target_os = "linux"))]
     TranscriptionFailed {
-        id: String,
+        id: u64,
     },
 
     /// Open the branch picker option from the review popup.

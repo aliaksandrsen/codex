@@ -1897,22 +1897,18 @@ impl App {
             #[cfg(not(target_os = "linux"))]
             AppEvent::UpdateRecordingMeter { id, text } => {
                 // Update in place to preserve the element id for subsequent frames.
-                let updated = self.chat_widget.update_recording_meter_in_place(&id, &text);
-                if updated
-                    || self
-                        .chat_widget
-                        .stop_realtime_conversation_for_deleted_meter(&id)
-                {
+                let updated = self.chat_widget.update_recording_meter_in_place(id, &text);
+                if updated {
                     tui.frame_requester().schedule_frame();
                 }
             }
             #[cfg(not(target_os = "linux"))]
             AppEvent::TranscriptionComplete { id, text } => {
-                self.chat_widget.replace_transcription(&id, &text);
+                self.chat_widget.replace_transcription(id, &text);
             }
             #[cfg(not(target_os = "linux"))]
             AppEvent::TranscriptionFailed { id } => {
-                self.chat_widget.remove_transcription_placeholder(&id);
+                self.chat_widget.remove_transcription_placeholder(id);
             }
             AppEvent::StatusLineSetup {
                 items,

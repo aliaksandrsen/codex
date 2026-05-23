@@ -1389,6 +1389,67 @@ impl TextArea {
             .map(|element| element.id)
     }
 
+    pub(crate) fn element_range_by_id(&self, id: u64) -> Option<Range<usize>> {
+        self.elements
+            .iter()
+            .find(|element| element.id == id)
+            .map(|element| element.range.clone())
+    }
+
+    pub(crate) fn replace_element_by_id(&mut self, id: u64, text: &str) -> bool {
+        let Some(idx) = self.elements.iter().position(|element| element.id == id) else {
+            return false;
+        };
+
+        let range = self.elements[idx].range.clone();
+        let start = range.start;
+        let end = range.end;
+        if start > end || end > self.text.len() {
+            return false;
+        }
+
+        let removed_len = end - start;
+        let inserted_len = text.len();
+        let diff = inserted_len as isize - removed_len as isize;
+
+        self.text.replace_range(range, text);
+        self.wrap_cache.replace(None);
+        self.preferred_col = None;
+        self.elements[idx].range = start..(start + inserted_len);
+
+        if diff != 0 {
+            for (j, element) in self.elements.iter_mut().enumerate() {
+                if j == idx || element.range.end <= start {
+                    continue;
+                }
+                if element.range.start >= end {
+                    element.range.start = ((element.range.start as isize) + diff) as usize;
+                    element.range.end = ((element.range.end as isize) + diff) as usize;
+                }
+            }
+        }
+
+        self.cursor_pos = if self.cursor_pos < start {
+            self.cursor_pos
+        } else if self.cursor_pos <= end {
+            start + inserted_len
+        } else {
+            ((self.cursor_pos as isize) + diff) as usize
+        };
+        self.cursor_pos = self.clamp_pos_to_nearest_boundary(self.cursor_pos);
+        self.elements.sort_by_key(|element| element.range.start);
+
+        true
+    }
+
+    pub(crate) fn replace_element_by_id_with_text(&mut self, id: u64, text: &str) -> bool {
+        let Some(range) = self.element_range_by_id(id) else {
+            return false;
+        };
+        self.replace_range_raw(range, text);
+        true
+    }
+
     /// Renames a single text element in-place, keeping it atomic.
     ///
     /// Use this when the element payload is an identifier (e.g. a placeholder) that must be

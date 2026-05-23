@@ -24,7 +24,7 @@ pub struct RecordedAudio {
     pub channels: u16,
 }
 
-pub fn transcribe_async(id: String, audio: RecordedAudio, tx: AppEventSender) {
+pub fn transcribe_async(id: u64, audio: RecordedAudio, tx: AppEventSender) {
     std::thread::spawn(move || {
         const MIN_DURATION_SECONDS: f32 = 1.0;
         let duration_seconds = clip_duration_seconds(&audio);
@@ -172,6 +172,7 @@ async fn resolve_auth() -> Result<TranscriptionAuthContext, String> {
         &config.codex_home,
         config.cli_auth_credentials_store_mode,
         Some(&config.chatgpt_base_url),
+        config.auth_keyring_backend_kind(),
     )
     .await
     .map_err(|e| format!("failed to read auth configuration: {e}"))?

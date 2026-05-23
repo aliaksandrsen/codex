@@ -1,8 +1,4 @@
-use crate::app_event_sender::AppEventSender;
 use crate::audio_device::preferred_input_config;
-use crate::legacy_core::config::Config;
-use base64::Engine;
-use codex_app_server_protocol::ThreadRealtimeAudioChunk;
 use cpal::traits::DeviceTrait;
 use cpal::traits::HostTrait;
 use cpal::traits::StreamTrait;
@@ -54,44 +50,6 @@ impl VoiceCapture {
             stopped,
             last_peak,
         })
-    }
-
-    pub fn start_realtime(config: &Config, tx: AppEventSender) -> Result<Self, String> {
-        let (device, config) = select_realtime_input_device_and_config(config)?;
-
-        let sample_rate = config.sample_rate().0;
-        let channels = config.channels();
-        let data: Arc<Mutex<Vec<i16>>> = Arc::new(Mutex::new(Vec::new()));
-        let stopped = Arc::new(AtomicBool::new(false));
-        let last_peak = Arc::new(AtomicU16::new(0));
-
-        let stream = build_realtime_input_stream(
-            &device,
-            &config,
-            sample_rate,
-            channels,
-            tx,
-            last_peak.clone(),
-        )?;
-        stream
-            .play()
-            .map_err(|e| format!("failed to start input stream: {e}"))?;
-
-        Ok(Self {
-            stream: Some(stream),
-            sample_rate,
-            channels,
-            data,
-            stopped,
-            last_peak,
-        })
-    }
-
-    pub fn stop(mut self) {
-        // Mark stopped so any metering task can exit cleanly.
-        self.stopped.store(true, Ordering::SeqCst);
-        // Dropping the stream stops capture.
-        self.stream.take();
     }
 
     pub fn finish_recording(mut self) -> Result<RecordedAudio, String> {
@@ -177,10 +135,6 @@ impl RecordingMeterState {
     }
 }
 
-// -------------------------
-// Voice input helpers
-// -------------------------
-
 fn select_default_input_device_and_config()
 -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
     let host = cpal::default_host();
@@ -189,12 +143,6 @@ fn select_default_input_device_and_config()
         .ok_or_else(|| "no input audio device available".to_string())?;
     let config = preferred_input_config(&device)?;
     Ok((device, config))
-}
-
-fn select_realtime_input_device_and_config(
-    config: &Config,
-) -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
-    crate::audio_device::select_configured_input_device_and_config(config)
 }
 
 fn build_input_stream(
@@ -251,99 +199,6 @@ fn build_input_stream(
     }
 }
 
-fn build_realtime_input_stream(
-    device: &cpal::Device,
-    config: &cpal::SupportedStreamConfig,
-    sample_rate: u32,
-    channels: u16,
-    tx: AppEventSender,
-    last_peak: Arc<AtomicU16>,
-) -> Result<cpal::Stream, String> {
-    match config.sample_format() {
-        cpal::SampleFormat::F32 => device
-            .build_input_stream(
-                &config.clone().into(),
-                move |input: &[f32], _| {
-                    let peak = peak_f32(input);
-                    last_peak.store(peak, Ordering::Relaxed);
-                    let samples = input.iter().copied().map(f32_to_i16).collect::<Vec<_>>();
-                    send_realtime_audio_chunk(&tx, samples, sample_rate, channels);
-                },
-                move |err| error!("audio input error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("failed to build input stream: {e}")),
-        cpal::SampleFormat::I16 => device
-            .build_input_stream(
-                &config.clone().into(),
-                move |input: &[i16], _| {
-                    let peak = peak_i16(input);
-                    last_peak.store(peak, Ordering::Relaxed);
-                    send_realtime_audio_chunk(&tx, input.to_vec(), sample_rate, channels);
-                },
-                move |err| error!("audio input error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("failed to build input stream: {e}")),
-        cpal::SampleFormat::U16 => device
-            .build_input_stream(
-                &config.clone().into(),
-                move |input: &[u16], _| {
-                    let mut samples = Vec::with_capacity(input.len());
-                    let peak = convert_u16_to_i16_and_peak(input, &mut samples);
-                    last_peak.store(peak, Ordering::Relaxed);
-                    send_realtime_audio_chunk(&tx, samples, sample_rate, channels);
-                },
-                move |err| error!("audio input error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("failed to build input stream: {e}")),
-        _ => Err("unsupported input sample format".to_string()),
-    }
-}
-
-fn send_realtime_audio_chunk(
-    tx: &AppEventSender,
-    samples: Vec<i16>,
-    sample_rate: u32,
-    channels: u16,
-) {
-    if samples.is_empty() || sample_rate == 0 || channels == 0 {
-        return;
-    }
-
-    let samples = if sample_rate == MODEL_AUDIO_SAMPLE_RATE && channels == MODEL_AUDIO_CHANNELS {
-        samples
-    } else {
-        convert_pcm16(
-            &samples,
-            sample_rate,
-            channels,
-            MODEL_AUDIO_SAMPLE_RATE,
-            MODEL_AUDIO_CHANNELS,
-        )
-    };
-    if samples.is_empty() {
-        return;
-    }
-
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for sample in &samples {
-        bytes.extend_from_slice(&sample.to_le_bytes());
-    }
-
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let samples_per_channel = (samples.len() / usize::from(MODEL_AUDIO_CHANNELS)) as u32;
-
-    tx.realtime_conversation_audio(ThreadRealtimeAudioChunk {
-        data: encoded,
-        sample_rate: MODEL_AUDIO_SAMPLE_RATE,
-        num_channels: MODEL_AUDIO_CHANNELS,
-        samples_per_channel: Some(samples_per_channel),
-        item_id: None,
-    });
-}
-
 #[inline]
 fn f32_abs_to_u16(x: f32) -> u16 {
     let peak_u = (x.abs().min(1.0) * i16::MAX as f32) as i32;
@@ -390,143 +245,6 @@ fn convert_u16_to_i16_and_peak(input: &[u16], out: &mut Vec<i16>) -> u16 {
     peak as u16
 }
 
-// -------------------------
-// Realtime audio playback helpers
-// -------------------------
-
-pub(crate) struct RealtimeAudioPlayer {
-    _stream: cpal::Stream,
-    queue: Arc<Mutex<VecDeque<i16>>>,
-    output_sample_rate: u32,
-    output_channels: u16,
-}
-
-impl RealtimeAudioPlayer {
-    pub(crate) fn start(config: &Config) -> Result<Self, String> {
-        let (device, config) =
-            crate::audio_device::select_configured_output_device_and_config(config)?;
-        let output_sample_rate = config.sample_rate().0;
-        let output_channels = config.channels();
-        let queue = Arc::new(Mutex::new(VecDeque::new()));
-        let stream = build_output_stream(&device, &config, Arc::clone(&queue))?;
-        stream
-            .play()
-            .map_err(|e| format!("failed to start output stream: {e}"))?;
-        Ok(Self {
-            _stream: stream,
-            queue,
-            output_sample_rate,
-            output_channels,
-        })
-    }
-
-    pub(crate) fn enqueue_frame(&self, frame: &ThreadRealtimeAudioChunk) -> Result<(), String> {
-        if frame.num_channels == 0 || frame.sample_rate == 0 {
-            return Err("invalid realtime audio frame format".to_string());
-        }
-        let raw_bytes = base64::engine::general_purpose::STANDARD
-            .decode(&frame.data)
-            .map_err(|e| format!("failed to decode realtime audio: {e}"))?;
-        if raw_bytes.len() % 2 != 0 {
-            return Err("realtime audio frame had odd byte length".to_string());
-        }
-        let mut pcm = Vec::with_capacity(raw_bytes.len() / 2);
-        for pair in raw_bytes.chunks_exact(2) {
-            pcm.push(i16::from_le_bytes([pair[0], pair[1]]));
-        }
-        let converted = convert_pcm16(
-            &pcm,
-            frame.sample_rate,
-            frame.num_channels,
-            self.output_sample_rate,
-            self.output_channels,
-        );
-        if converted.is_empty() {
-            return Ok(());
-        }
-        let mut guard = self
-            .queue
-            .lock()
-            .map_err(|_| "failed to lock output audio queue".to_string())?;
-        // TODO(aibrahim): Cap or trim this queue if we observe producer bursts outrunning playback.
-        guard.extend(converted);
-        Ok(())
-    }
-
-    pub(crate) fn clear(&self) {
-        if let Ok(mut guard) = self.queue.lock() {
-            guard.clear();
-        }
-    }
-}
-
-fn build_output_stream(
-    device: &cpal::Device,
-    config: &cpal::SupportedStreamConfig,
-    queue: Arc<Mutex<VecDeque<i16>>>,
-) -> Result<cpal::Stream, String> {
-    let config_any: cpal::StreamConfig = config.clone().into();
-    match config.sample_format() {
-        cpal::SampleFormat::F32 => device
-            .build_output_stream(
-                &config_any,
-                move |output: &mut [f32], _| fill_output_f32(output, &queue),
-                move |err| error!("audio output error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("failed to build f32 output stream: {e}")),
-        cpal::SampleFormat::I16 => device
-            .build_output_stream(
-                &config_any,
-                move |output: &mut [i16], _| fill_output_i16(output, &queue),
-                move |err| error!("audio output error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("failed to build i16 output stream: {e}")),
-        cpal::SampleFormat::U16 => device
-            .build_output_stream(
-                &config_any,
-                move |output: &mut [u16], _| fill_output_u16(output, &queue),
-                move |err| error!("audio output error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("failed to build u16 output stream: {e}")),
-        other => Err(format!("unsupported output sample format: {other:?}")),
-    }
-}
-
-fn fill_output_i16(output: &mut [i16], queue: &Arc<Mutex<VecDeque<i16>>>) {
-    if let Ok(mut guard) = queue.lock() {
-        for sample in output {
-            *sample = guard.pop_front().unwrap_or(0);
-        }
-        return;
-    }
-    output.fill(0);
-}
-
-fn fill_output_f32(output: &mut [f32], queue: &Arc<Mutex<VecDeque<i16>>>) {
-    if let Ok(mut guard) = queue.lock() {
-        for sample in output {
-            let v = guard.pop_front().unwrap_or(0);
-            *sample = (v as f32) / (i16::MAX as f32);
-        }
-        return;
-    }
-    output.fill(0.0);
-}
-
-fn fill_output_u16(output: &mut [u16], queue: &Arc<Mutex<VecDeque<i16>>>) {
-    if let Ok(mut guard) = queue.lock() {
-        for sample in output {
-            let v = guard.pop_front().unwrap_or(0);
-            *sample = (v as i32 + 32768).clamp(0, u16::MAX as i32) as u16;
-        }
-        return;
-    }
-    output.fill(32768);
-}
-
 fn convert_pcm16(
     input: &[i16],
     input_sample_rate: u32,
@@ -559,45 +277,11 @@ fn convert_pcm16(
         } else {
             ((out_frame_idx as u64) * ((in_frames - 1) as u64) / ((out_frames - 1) as u64)) as usize
         };
-        let src_start = src_frame_idx.saturating_mul(in_channels);
-        let src = &input[src_start..src_start + in_channels];
-        match (in_channels, out_channels) {
-            (1, 1) => out.push(src[0]),
-            (1, n) => {
-                for _ in 0..n {
-                    out.push(src[0]);
-                }
-            }
-            (n, 1) if n >= 2 => {
-                let sum: i32 = src.iter().map(|s| *s as i32).sum();
-                out.push((sum / (n as i32)) as i16);
-            }
-            (n, m) if n == m => out.extend_from_slice(src),
-            (n, m) if n > m => out.extend_from_slice(&src[..m]),
-            (n, m) => {
-                out.extend_from_slice(src);
-                let last = *src.last().unwrap_or(&0);
-                for _ in n..m {
-                    out.push(last);
-                }
-            }
+        let src_base = src_frame_idx * in_channels;
+        for out_ch in 0..out_channels {
+            let src_ch = out_ch.min(in_channels - 1);
+            out.push(input[src_base + src_ch]);
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::convert_pcm16;
-    use pretty_assertions::assert_eq;
-
-    #[test]
-    fn convert_pcm16_downmixes_and_resamples_for_model_input() {
-        let input = vec![100, 300, 200, 400, 500, 700, 600, 800];
-        let converted = convert_pcm16(
-            &input, /*input_sample_rate*/ 48_000, /*input_channels*/ 2,
-            /*output_sample_rate*/ 24_000, /*output_channels*/ 1,
-        );
-        assert_eq!(converted, vec![200, 700]);
-    }
 }

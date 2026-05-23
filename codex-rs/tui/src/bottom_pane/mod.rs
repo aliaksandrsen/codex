@@ -1762,14 +1762,14 @@ impl Renderable for ChatComposerRightReserveRenderable<'_> {
 
 #[cfg(not(target_os = "linux"))]
 impl BottomPane {
-    pub(crate) fn insert_recording_meter_placeholder(&mut self, text: &str) -> String {
+    pub(crate) fn insert_recording_meter_placeholder(&mut self, text: &str) -> u64 {
         let id = self.composer.insert_recording_meter_placeholder(text);
         self.composer.sync_popups();
         self.request_redraw();
         id
     }
 
-    pub(crate) fn update_recording_meter_in_place(&mut self, id: &str, text: &str) -> bool {
+    pub(crate) fn update_recording_meter_in_place(&mut self, id: u64, text: &str) -> bool {
         let updated = self.composer.update_recording_meter_in_place(id, text);
         if updated {
             self.composer.sync_popups();
@@ -1778,19 +1778,19 @@ impl BottomPane {
         updated
     }
 
-    pub(crate) fn remove_recording_meter_placeholder(&mut self, id: &str) {
+    pub(crate) fn remove_recording_meter_placeholder(&mut self, id: u64) {
         self.composer.remove_recording_meter_placeholder(id);
         self.composer.sync_popups();
         self.request_redraw();
     }
 
-    pub(crate) fn replace_transcription(&mut self, id: &str, text: &str) {
+    pub(crate) fn replace_transcription(&mut self, id: u64, text: &str) {
         self.composer.replace_transcription(id, text);
         self.composer.sync_popups();
         self.request_redraw();
     }
 
-    pub(crate) fn remove_transcription_placeholder(&mut self, id: &str) {
+    pub(crate) fn remove_transcription_placeholder(&mut self, id: u64) {
         self.composer.remove_transcription_placeholder(id);
         self.composer.sync_popups();
         self.request_redraw();

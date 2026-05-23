@@ -1967,7 +1967,7 @@ impl ChatWidget {
 
 #[cfg(not(target_os = "linux"))]
 impl ChatWidget {
-    pub(crate) fn update_recording_meter_in_place(&mut self, id: &str, text: &str) -> bool {
+    pub(crate) fn update_recording_meter_in_place(&mut self, id: u64, text: &str) -> bool {
         let updated = self.bottom_pane.update_recording_meter_in_place(id, text);
         if updated {
             self.request_redraw();
@@ -1975,13 +1975,13 @@ impl ChatWidget {
         updated
     }
 
-    pub(crate) fn remove_recording_meter_placeholder(&mut self, id: &str) {
+    pub(crate) fn remove_recording_meter_placeholder(&mut self, id: u64) {
         self.bottom_pane.remove_recording_meter_placeholder(id);
         // Ensure the UI redraws to reflect placeholder removal.
         self.request_redraw();
     }
 
-    pub(crate) fn replace_transcription(&mut self, id: &str, text: &str) {
+    pub(crate) fn replace_transcription(&mut self, id: u64, text: &str) {
         self.bottom_pane.replace_transcription(id, text);
         if !text.is_empty() {
             match crate::clipboard_copy::copy_to_clipboard(text) {
@@ -1996,7 +1996,7 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(crate) fn remove_transcription_placeholder(&mut self, id: &str) {
+    pub(crate) fn remove_transcription_placeholder(&mut self, id: u64) {
         self.bottom_pane.remove_transcription_placeholder(id);
         self.request_redraw();
     }
